@@ -1,7 +1,9 @@
 import glob
+import json
 import os.path
 import time
 from multiprocessing import Pool
+from pathlib import Path
 
 import PIL.Image as Image
 import numpy as np
@@ -12,28 +14,25 @@ from Additive_mixing_layers_extraction import Hull_Simplification_determined_ver
     recover_ASAP_weights_using_scipy_delaunay
 
 
-def save_weights(img, palette_rgb, mixing_weights, output_prefix):
+def save_weights(img, palette_rgb, mixing_weights, output_prefix=None):
     mixing_weights = mixing_weights.reshape((img.shape[0], img.shape[1], -1)).clip(0, 1)
     temp = (mixing_weights.reshape((img.shape[0], img.shape[1], -1, 1)) * palette_rgb.reshape((1, 1, -1, 3))).sum(
         axis=2)
     img_diff = temp * 255 - img * 255
     diff = np.square(img_diff.reshape((-1, 3))).sum(axis=-1)
-    print('max diff: ', np.sqrt(diff).max())
-    print('median diff', np.median(np.sqrt(diff)))
     rmse = np.sqrt(diff.sum() / diff.shape[0])
-    print('RMSE: ', np.sqrt(diff.sum() / diff.shape[0]))
 
-    import json
-    mixing_weights_filename = output_prefix + "-palette_size-" + str(len(palette_rgb)) + "-mixing_weights.js"
-    with open(mixing_weights_filename, 'w') as myfile:
-        json.dump({'weights': mixing_weights.tolist()}, myfile)
+    if output_prefix is not None:
+        print('max diff: ', np.sqrt(diff).max())
+        print('median diff', np.median(np.sqrt(diff)))
+        print('RMSE: ', np.sqrt(diff.sum() / diff.shape[0]))
 
-    for i in range(mixing_weights.shape[-1]):
-        mixing_weights_map_filename = output_prefix + "-palette_size-" + str(
-            len(palette_rgb)) + "-mixing_weights-%02d.png" % i
-        Image.fromarray((mixing_weights[:, :, i] * 255).round().clip(0, 255).astype(np.uint8)).save(
-            mixing_weights_map_filename)
-    return rmse
+        for i in range(mixing_weights.shape[-1]):
+            mixing_weights_map_filename = output_prefix + "-palette_size-" + str(
+                len(palette_rgb)) + "-mixing_weights-%02d.png" % i
+            Image.fromarray((mixing_weights[:, :, i] * 255).round().clip(0, 255).astype(np.uint8)).save(
+                mixing_weights_map_filename)
+    return rmse, temp
 
 
 def get_bigger_palette_to_show(palette):
@@ -57,57 +56,88 @@ def decompose_palette(filepath):
     return palette_rgb
 
 
-def recolor(filepath, palette_rgb=None):
-    prefix, _ = os.path.splitext(filepath)
-    img = np.asfarray(Image.open(filepath).convert('RGB')) / 255.0
-    arr = img.copy()
-    X, Y = np.mgrid[0:img.shape[0], 0:img.shape[1]]
-    XY = np.dstack((X * 1.0 / img.shape[0], Y * 1.0 / img.shape[1]))
-    data = np.dstack((img, XY))
-    print(len(data.reshape((-1, 5))))
+class RecolorTan:
+    def __init__(self, prefix: Path):
+        self.prefix = os.fspath(prefix)
+        with prefix.joinpath('summary.json').open('r') as f:
+            self.summary = json.load(f)
+        print(self.summary)
+        self.palette_rgb = np.asarray(self.summary['palette_prior'])
+        self.edits = {edit_desc['name']: np.asarray(edit_desc['palette']) for edit_desc in self.summary['edits']}
 
-    if palette_rgb is None:
-        palette_rgb = decompose_palette(filepath)
+    def glob_source_imgs(self, split='render_path'):
+        filepaths = glob.glob(os.path.join(self.prefix, split, "rgb_*.png"))
+        return filepaths
 
-    M = len(palette_rgb)
-    print("palette size: ", M)
-    palette_img = get_bigger_palette_to_show(palette_rgb)
-    Image.fromarray((palette_img * 255).round().astype(np.uint8)).save(f"{prefix}-convexhull_vertices.png")
+    def gen_edit_desc(self, filepaths):
+        for filepath in filepaths:
+            for edit_name in self.edits:
+                yield self, filepath, edit_name
 
-    ######### for RGBXY RGB black star triangulation.
-    start = time.time()
-    data_hull = ConvexHull(data.reshape((-1, 5)))
-    start2 = time.time()
-    print("convexhull on 5D time: ", start2 - start)
-    mixing_weights_1 = Get_ASAP_weights_using_Tan_2016_triangulation_and_then_barycentric_coordinates(
-        img.reshape((-1, 3))[data_hull.vertices].reshape((-1, 1, 3)), palette_rgb, None, order=0)
-    mixing_weights_2 = recover_ASAP_weights_using_scipy_delaunay(
-        data_hull.points[data_hull.vertices], data_hull.points, option=3)
+    def __call__(self, filepath, edit_name):
+        prefix = os.path.join(self.prefix, 'out', edit_name)
+        if not os.path.exists(prefix):
+            os.makedirs(prefix, exist_ok=True)
+        tail, _ = os.path.splitext(os.path.basename(filepath))
+        prefix = os.path.join(prefix, tail)
+        img = np.asfarray(Image.open(filepath).convert('RGB')) / 255.0
+        arr = img.copy()
+        X, Y = np.mgrid[0:img.shape[0], 0:img.shape[1]]
+        XY = np.dstack((X * 1.0 / img.shape[0], Y * 1.0 / img.shape[1]))
+        data = np.dstack((img, XY))
+        print(len(data.reshape((-1, 5))))
 
-    mixing_weights = mixing_weights_2.dot(mixing_weights_1.reshape((-1, M)))
+        palette_rgb = decompose_palette(filepath) if self.palette_rgb is None else self.palette_rgb
+        M = len(palette_rgb)
+        print("palette size: ", M)
+        palette_img = get_bigger_palette_to_show(palette_rgb)
+        Image.fromarray((palette_img * 255).round().astype(np.uint8)).save(f"{prefix}-convexhull_vertices.png")
 
-    end = time.time()
-    print("total time: ", end - start)
+        ######### for RGBXY RGB black star triangulation.
+        start = time.time()
+        data_hull = ConvexHull(data.reshape((-1, 5)))
+        start2 = time.time()
+        print("convexhull on 5D time: ", start2 - start)
+        mixing_weights_1 = Get_ASAP_weights_using_Tan_2016_triangulation_and_then_barycentric_coordinates(
+            img.reshape((-1, 3))[data_hull.vertices].reshape((-1, 1, 3)), palette_rgb, None, order=0)
+        mixing_weights_2 = recover_ASAP_weights_using_scipy_delaunay(
+            data_hull.points[data_hull.vertices], data_hull.points, option=3)
 
-    mixing_weights = mixing_weights.reshape((img.shape[0], img.shape[1], -1)).clip(0, 1)
+        mixing_weights = mixing_weights_2.dot(mixing_weights_1.reshape((-1, M)))
 
-    output_prefix = f'{prefix}-RGBXY_RGB_black_star_ASAP'
-    RMSE = save_weights(arr, palette_rgb, mixing_weights, output_prefix)
-    return prefix, RMSE
+        end = time.time()
+        print("total time: ", end - start)
+
+        mixing_weights = mixing_weights.reshape((img.shape[0], img.shape[1], -1)).clip(0, 1)
+
+        output_prefix = f'{prefix}-RGBXY_RGB_black_star_ASAP'
+        RMSE, _ = save_weights(arr, palette_rgb, mixing_weights, output_prefix)
+        _, RECOLOR = save_weights(arr, self.edits[edit_name], mixing_weights, None)
+        Image.fromarray((RECOLOR * 255).round().clip(0, 255).astype(np.uint8)).save(
+            f'{output_prefix}-recolor-{edit_name}.png')
+        return prefix, RMSE
+
+
+def unpack_desc(desc):
+    f, *args = desc
+    return f(*args)
 
 
 def main(base_dir):
     import Additive_mixing_layers_extraction
     Additive_mixing_layers_extraction.DEMO = True
+    filepaths = []
 
-    filepaths = glob.glob(os.path.join(base_dir, "*.png"))
-    print(filepaths)
+    for path in os.scandir(base_dir):
+        if path.is_dir() and path.name.startswith('_'):
+            tan = RecolorTan(Path(path))
+            filepaths.extend(tan.gen_edit_desc(tan.glob_source_imgs()))
 
     with Pool() as p:
-        for filepath, RMSE in p.imap_unordered(recolor, filepaths):
+        for filepath, RMSE in p.imap_unordered(unpack_desc, filepaths):
             print("#####################")
             print(filepath)
 
 
 if __name__ == '__main__':
-    main('/md/TAN/Tan_Recolor_onepalette/')
+    main('/media/wenri/writable/pc90084.cse.cuhk.edu.hk:8000/data/palette-tensorf/logs')
