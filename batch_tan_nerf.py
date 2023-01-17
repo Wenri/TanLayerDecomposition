@@ -65,8 +65,8 @@ class RecolorTan:
         self.palette_rgb = np.asarray(self.summary['palette_prior'])
         self.edits = {edit_desc['name']: np.asarray(edit_desc['palette']) for edit_desc in self.summary['edits']}
 
-    def gen_edit_desc(self, split='render_path'):
-        for filepath in glob.iglob(os.path.join(self.prefix, split, "rgb_*.png")):
+    def gen_edit_desc(self, split='render_path', pattern='rgb_*.png'):
+        for filepath in glob.iglob(os.path.join(self.prefix, split, pattern)):
             for edit_name in self.edits:
                 yield self, filepath, edit_name, split
 
@@ -127,8 +127,9 @@ def main(base_dir):
     for path in os.scandir(base_dir):
         if path.is_dir() and path.name.startswith('_'):
             tan = RecolorTan(Path(path))
-            filepaths.extend(tan.gen_edit_desc('render_path'))
-            filepaths.extend(tan.gen_edit_desc('render_test'))
+            filepaths.extend(tan.gen_edit_desc('render_author', pattern='*.png'))
+            # filepaths.extend(tan.gen_edit_desc('render_path'))
+            # filepaths.extend(tan.gen_edit_desc('render_test'))
 
     with Pool() as p:
         for filepath, RMSE in p.imap_unordered(unpack_desc, filepaths):
