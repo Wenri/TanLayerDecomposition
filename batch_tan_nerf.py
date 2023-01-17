@@ -4,8 +4,9 @@ import json
 import os.path
 import sys
 import time
+from collections import namedtuple
 from contextlib import nullcontext, redirect_stdout, redirect_stderr, suppress
-from itertools import chain
+from itertools import chain, repeat
 from multiprocessing import Pool
 from numbers import Number
 from pathlib import Path, PurePath
@@ -61,7 +62,7 @@ def decompose_palette(filepath, postfix=''):
         img, f"{prefix}-convexhull_vertices-{postfix}")
     end = time.time()
     print("palette extraction time: ", end - start)
-    return palette_rgb
+    yield from repeat(palette_rgb)
 
 
 def match_palette(rgbs, palette_rgb):
@@ -76,19 +77,26 @@ class RecolorTan:
             self.summary = json.load(f)
         print(self.summary)
         self.edits = {edit_desc['name']: np.asarray(edit_desc['palette']) for edit_desc in self.summary['edits']}
+        self.palette_prior = np.asarray(self.summary['palette_prior'])
         self.palette_rgb = None
+
+    def _edit_spec(self, *args):
+        return self, *args
 
     def build_palette(self, use_prior=True):
         if use_prior:
-            self.palette_rgb = np.asarray(self.summary['palette_prior'])
+            self.palette_rgb = self.palette_prior
         return self
 
-    def gen_edit_desc(self, split='render_path', pattern='rgb_*.png'):
+    def gen_edit_desc(self, split='render_path', pattern='rgb_*.png', expand_edit=True):
         for filepath in glob.iglob(os.path.join(self.prefix, split, pattern)):
-            for edit_name in self.edits:
-                yield self, filepath, edit_name, split
+            if expand_edit:
+                for edit_name in self.edits:
+                    yield self._edit_spec(filepath, edit_name, split)
+            else:
+                yield self._edit_spec(filepath, None, split)
 
-    def __call__(self, filepath, edit_name, exp_name):
+    def recolor(self, filepath, edit_name, exp_name, palette_rgb):
         prefix = os.path.join(self.prefix, f'out_{exp_name}', edit_name)
         if not os.path.exists(prefix):
             os.makedirs(prefix, exist_ok=True)
@@ -98,7 +106,6 @@ class RecolorTan:
         output_file = f'{output_prefix}-recolor-{edit_name}.png'
         convexhull_file = f"{prefix}-convexhull_vertices.png"
         exp_string = f'{PurePath(self.prefix).stem}_{tail}_{edit_name}'
-        plt_string = f'{exp_name}_{edit_name}'
         if os.path.exists(output_file):
             return exp_string, 'File existed. Skipped.'
 
@@ -109,7 +116,7 @@ class RecolorTan:
         data = np.dstack((img, XY))
         print(len(data.reshape((-1, 5))))
 
-        palette_rgb = decompose_palette(filepath, plt_string) if self.palette_rgb is None else self.palette_rgb
+        palette_rgb = next(palette_rgb)
         M = len(palette_rgb)
         print("palette size: ", M)
         palette_img = get_bigger_palette_to_show(palette_rgb)
@@ -134,15 +141,35 @@ class RecolorTan:
         RMSE, _ = save_weights(arr, palette_rgb, mixing_weights, output_prefix)
 
         if self.palette_rgb is None:
-            idx = match_palette(np.asarray(self.summary['palette_prior']), palette_rgb)
-            palette_rgb[idx] = self.edits[edit_name]
-            target_palette = palette_rgb
+            idx = match_palette(self.palette_prior, palette_rgb)
+            target_palette = palette_rgb.copy()
+            target_palette[idx] = self.edits[edit_name]
         else:
             target_palette = self.edits[edit_name]
 
         _, RECOLOR = save_weights(arr, target_palette, mixing_weights, None)
         Image.fromarray((RECOLOR * 255).round().clip(0, 255).astype(np.uint8)).save(output_file)
         return exp_string, RMSE
+
+    def __call__(self, filepath, edit_name, exp_name):
+        plt_string = f'{exp_name}_{edit_name}' if edit_name else exp_name
+        palette_rgb = decompose_palette(filepath, plt_string) if self.palette_rgb is None else repeat(self.palette_rgb)
+        if edit_name is not None:
+            return self.recolor(filepath, edit_name, exp_name, palette_rgb)
+        else:
+            exp_string = f'{PurePath(self.prefix).stem}_{PurePath(filepath).stem}'
+            RMSEs = []
+            with io.StringIO() as f:
+                for edit_name in self.edits:
+                    k, v = self.recolor(filepath, edit_name, exp_name, palette_rgb)
+                    if isinstance(v, Number):
+                        RMSEs.append(v)
+                    else:
+                        print(k, v, file=f)
+                msg = f.getvalue()
+            if not msg:
+                msg = sum(RMSEs) / len(RMSEs)
+            return exp_string, msg
 
 
 class UnpackDesc:
@@ -161,9 +188,13 @@ def main(base_dir, parallel=True):
     import Additive_mixing_layers_extraction
     Additive_mixing_layers_extraction.DEMO = True
     *filepaths, = chain.from_iterable(
-        RecolorTan(path).build_palette(use_prior=False).gen_edit_desc('render_author', pattern='*.png')
-        for path in os.scandir(base_dir) if path.is_dir() and path.name.startswith('_')
-        # and path.name.endswith('_materials_plt_ab_learnpltinitr')
+        chain(
+            tan.gen_edit_desc('render_path', expand_edit=False),
+            tan.gen_edit_desc('render_test', expand_edit=False),
+            # tan.gen_edit_desc('render_author', pattern='*.png'),
+        ) for path in os.scandir(base_dir) if path.is_dir() and path.name.startswith('_') and (
+            tan := RecolorTan(path).build_palette(use_prior=False)
+        )
     )
     # filterset = {'128'}
     # filepaths = [a for a in filepaths if PurePath(a[1]).stem in filterset]
