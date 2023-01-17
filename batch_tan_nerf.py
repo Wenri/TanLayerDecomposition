@@ -7,6 +7,7 @@ from pathlib import Path
 
 import PIL.Image as Image
 import numpy as np
+from einops import rearrange
 from scipy.spatial import ConvexHull
 
 from Additive_mixing_layers_extraction import Hull_Simplification_determined_version, \
@@ -56,13 +57,18 @@ def decompose_palette(filepath):
     return palette_rgb
 
 
+def match_palette(rgbs, palette_rgb):
+    dist = np.linalg.norm(rearrange(rgbs, 'N C -> N 1 C') - rearrange(palette_rgb, 'P C -> 1 P C'), axis=-1)
+    return np.argmin(dist, axis=-1)
+
+
 class RecolorTan:
-    def __init__(self, prefix: Path):
+    def __init__(self, prefix: Path, assign_source=True):
         self.prefix = os.fspath(prefix)
         with prefix.joinpath('summary.json').open('r') as f:
             self.summary = json.load(f)
         print(self.summary)
-        self.palette_rgb = np.asarray(self.summary['palette_prior'])
+        self.palette_rgb = np.asarray(self.summary['palette_prior']) if assign_source else None
         self.edits = {edit_desc['name']: np.asarray(edit_desc['palette']) for edit_desc in self.summary['edits']}
 
     def gen_edit_desc(self, split='render_path', pattern='rgb_*.png'):
@@ -108,7 +114,15 @@ class RecolorTan:
 
         output_prefix = f'{prefix}-RGBXY_RGB_black_star_ASAP'
         RMSE, _ = save_weights(arr, palette_rgb, mixing_weights, output_prefix)
-        _, RECOLOR = save_weights(arr, self.edits[edit_name], mixing_weights, None)
+
+        if self.palette_rgb is None:
+            idx = match_palette(np.asarray(self.summary['palette_prior']), palette_rgb)
+            palette_rgb[idx] = self.edits[edit_name]
+            target_palette = palette_rgb
+        else:
+            target_palette = self.edits[edit_name]
+
+        _, RECOLOR = save_weights(arr, target_palette, mixing_weights, None)
         Image.fromarray((RECOLOR * 255).round().clip(0, 255).astype(np.uint8)).save(
             f'{output_prefix}-recolor-{edit_name}.png')
         return prefix, RMSE
@@ -126,16 +140,17 @@ def main(base_dir):
 
     for path in os.scandir(base_dir):
         if path.is_dir() and path.name.startswith('_'):
-            tan = RecolorTan(Path(path))
+            tan = RecolorTan(Path(path), assign_source=False)
             filepaths.extend(tan.gen_edit_desc('render_author', pattern='*.png'))
             # filepaths.extend(tan.gen_edit_desc('render_path'))
             # filepaths.extend(tan.gen_edit_desc('render_test'))
 
-    with Pool() as p:
-        for filepath, RMSE in p.imap_unordered(unpack_desc, filepaths):
-            print("#####################")
-            print(filepath)
+    for filepath, RMSE in map(unpack_desc, filepaths):
+        # with Pool() as p:
+        # for filepath, RMSE in p.imap_unordered(unpack_desc, filepaths):
+        print("#####################")
+        print(filepath)
 
 
 if __name__ == '__main__':
-    main('/media/wenri/writable/pc90084.cse.cuhk.edu.hk:8000/data/palette-tensorf/logs')
+    main('/media/wenri/writable/pc90084.cse.cuhk.edu.hk:8000/data (copy)/palette-tensorf/logs')
