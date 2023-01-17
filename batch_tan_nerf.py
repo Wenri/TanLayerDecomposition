@@ -1,10 +1,13 @@
 import glob
+import io
 import json
 import os.path
+import sys
 import time
-from contextlib import nullcontext
+from contextlib import nullcontext, redirect_stdout, redirect_stderr, suppress
 from itertools import chain
 from multiprocessing import Pool
+from numbers import Number
 from pathlib import Path, PurePath
 from types import SimpleNamespace
 
@@ -12,6 +15,7 @@ import PIL.Image as Image
 import numpy as np
 from einops import rearrange
 from scipy.spatial import ConvexHull
+from tqdm import tqdm
 
 from Additive_mixing_layers_extraction import Hull_Simplification_determined_version, \
     Get_ASAP_weights_using_Tan_2016_triangulation_and_then_barycentric_coordinates, \
@@ -90,6 +94,14 @@ class RecolorTan:
             os.makedirs(prefix, exist_ok=True)
         tail, _ = os.path.splitext(os.path.basename(filepath))
         prefix = os.path.join(prefix, tail)
+        output_prefix = f'{prefix}-RGBXY_RGB_black_star_ASAP'
+        output_file = f'{output_prefix}-recolor-{edit_name}.png'
+        convexhull_file = f"{prefix}-convexhull_vertices.png"
+        exp_string = f'{PurePath(self.prefix).stem}_{tail}_{edit_name}'
+        plt_string = f'{exp_name}_{edit_name}'
+        if os.path.exists(output_file):
+            return exp_string, 'File existed. Skipped.'
+
         img = np.asfarray(Image.open(filepath).convert('RGB')) / 255.0
         arr = img.copy()
         X, Y = np.mgrid[0:img.shape[0], 0:img.shape[1]]
@@ -97,12 +109,11 @@ class RecolorTan:
         data = np.dstack((img, XY))
         print(len(data.reshape((-1, 5))))
 
-        palette_rgb = decompose_palette(
-            filepath, f'{exp_name}_{edit_name}') if self.palette_rgb is None else self.palette_rgb
+        palette_rgb = decompose_palette(filepath, plt_string) if self.palette_rgb is None else self.palette_rgb
         M = len(palette_rgb)
         print("palette size: ", M)
         palette_img = get_bigger_palette_to_show(palette_rgb)
-        Image.fromarray((palette_img * 255).round().astype(np.uint8)).save(f"{prefix}-convexhull_vertices.png")
+        Image.fromarray((palette_img * 255).round().astype(np.uint8)).save(convexhull_file)
 
         ######### for RGBXY RGB black star triangulation.
         start = time.time()
@@ -120,8 +131,6 @@ class RecolorTan:
         print("total time: ", end - start)
 
         mixing_weights = mixing_weights.reshape((img.shape[0], img.shape[1], -1)).clip(0, 1)
-
-        output_prefix = f'{prefix}-RGBXY_RGB_black_star_ASAP'
         RMSE, _ = save_weights(arr, palette_rgb, mixing_weights, output_prefix)
 
         if self.palette_rgb is None:
@@ -132,31 +141,36 @@ class RecolorTan:
             target_palette = self.edits[edit_name]
 
         _, RECOLOR = save_weights(arr, target_palette, mixing_weights, None)
-        Image.fromarray((RECOLOR * 255).round().clip(0, 255).astype(np.uint8)).save(
-            f'{output_prefix}-recolor-{edit_name}.png')
-        return prefix, RMSE
+        Image.fromarray((RECOLOR * 255).round().clip(0, 255).astype(np.uint8)).save(output_file)
+        return exp_string, RMSE
 
 
 def unpack_desc(desc):
     f, *args = desc
-    return f(*args)
+    with io.StringIO() as msg:
+        with redirect_stdout(msg), redirect_stderr(msg), suppress(Exception):
+            return f(*args)
+        return msg.getvalue(), args
 
 
-def main(base_dir, parallel=False):
+def main(base_dir, parallel=True):
     import Additive_mixing_layers_extraction
     Additive_mixing_layers_extraction.DEMO = True
     *filepaths, = chain.from_iterable(
         RecolorTan(path).build_palette(use_prior=False).gen_edit_desc('render_author', pattern='*.png')
         for path in os.scandir(base_dir) if path.is_dir() and path.name.startswith('_')
-        and path.name.endswith('_materials_plt_ab_learnpltinitr')
+        # and path.name.endswith('_materials_plt_ab_learnpltinitr')
     )
-    filterset = {('orangebase', '077'), ('green', '037'), ('orangebase', '021')}
-    filepaths = [a for a in filepaths if (a[2], PurePath(a[1]).stem) in filterset]
+    # filterset = {('purple', '026'), ('orangebase', '026'), ('purple', '021')}
+    # filepaths = [a for a in filepaths if (a[2], PurePath(a[1]).stem) in filterset]
 
     with Pool() if parallel else nullcontext(SimpleNamespace(imap_unordered=map)) as p:
-        for filepath, RMSE in p.imap_unordered(unpack_desc, filepaths):
-            print("#####################")
-            print(filepath)
+        pbar = tqdm(p.imap_unordered(unpack_desc, filepaths), total=len(filepaths))
+        for filepath, RMSE in pbar:
+            if isinstance(RMSE, Number):
+                pbar.set_description(f'{filepath} RMSE: {RMSE:.4f}')
+            else:
+                print(RMSE, 'failed with:', filepath, file=sys.stderr)
 
 
 if __name__ == '__main__':
