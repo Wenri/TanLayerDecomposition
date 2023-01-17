@@ -45,13 +45,13 @@ def get_bigger_palette_to_show(palette):
     return palette2
 
 
-def decompose_palette(filepath):
+def decompose_palette(filepath, postfix=''):
     prefix, _ = os.path.splitext(filepath)
     img = np.asfarray(Image.open(filepath).convert('RGB')) / 255.0
 
     start = time.time()
     palette_rgb = Hull_Simplification_determined_version(
-        img, f"{prefix}-convexhull_vertices")
+        img, f"{prefix}-convexhull_vertices-{postfix}")
     end = time.time()
     print("palette extraction time: ", end - start)
     return palette_rgb
@@ -89,7 +89,8 @@ class RecolorTan:
         data = np.dstack((img, XY))
         print(len(data.reshape((-1, 5))))
 
-        palette_rgb = decompose_palette(filepath) if self.palette_rgb is None else self.palette_rgb
+        palette_rgb = decompose_palette(
+            filepath, f'{exp_name}_{edit_name}') if self.palette_rgb is None else self.palette_rgb
         M = len(palette_rgb)
         print("palette size: ", M)
         palette_img = get_bigger_palette_to_show(palette_rgb)
@@ -145,11 +146,11 @@ def main(base_dir):
             # filepaths.extend(tan.gen_edit_desc('render_path'))
             # filepaths.extend(tan.gen_edit_desc('render_test'))
 
-    for filepath, RMSE in map(unpack_desc, filepaths):
-        # with Pool() as p:
-        # for filepath, RMSE in p.imap_unordered(unpack_desc, filepaths):
-        print("#####################")
-        print(filepath)
+    # for filepath, RMSE in map(unpack_desc, filepaths):
+    with Pool() as p:
+        for filepath, RMSE in p.imap_unordered(unpack_desc, filepaths):
+            print("#####################")
+            print(filepath)
 
 
 if __name__ == '__main__':
