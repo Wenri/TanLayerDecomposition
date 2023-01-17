@@ -157,16 +157,16 @@ class UnpackDesc:
             return msg.getvalue(), args
 
 
-def main(base_dir, parallel=False):
+def main(base_dir, parallel=True):
     import Additive_mixing_layers_extraction
     Additive_mixing_layers_extraction.DEMO = True
     *filepaths, = chain.from_iterable(
         RecolorTan(path).build_palette(use_prior=False).gen_edit_desc('render_author', pattern='*.png')
         for path in os.scandir(base_dir) if path.is_dir() and path.name.startswith('_')
-        and path.name.endswith('_materials_plt_ab_learnpltinitr')
+        # and path.name.endswith('_materials_plt_ab_learnpltinitr')
     )
-    filterset = {('purple', '128')}
-    filepaths = [a for a in filepaths if (a[2], PurePath(a[1]).stem) in filterset]
+    # filterset = {'128'}
+    # filepaths = [a for a in filepaths if PurePath(a[1]).stem in filterset]
     with Pool() if parallel else nullcontext(SimpleNamespace(imap_unordered=map)) as p:
         pbar = tqdm(p.imap_unordered(UnpackDesc(supress=parallel), filepaths), total=len(filepaths))
         for filepath, RMSE in pbar:
