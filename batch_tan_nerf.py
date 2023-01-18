@@ -58,8 +58,11 @@ def decompose_palette(filepath, postfix=''):
     img = np.asfarray(Image.open(filepath).convert('RGB')) / 255.0
 
     start = time.time()
-    palette_rgb = Hull_Simplification_determined_version(
-        img, f"{prefix}-convexhull_vertices-{postfix}")
+    try:
+        palette_rgb = Hull_Simplification_determined_version(img, f"{prefix}-convexhull_vertices-{postfix}")
+    except Exception as e:
+        palette_rgb = Hull_Simplification_determined_version(img, f"{prefix}-convexhull_vertices-{postfix}",
+                                                             option='all_pixel_colors', error_thres=1. / 255.)
     end = time.time()
     print("palette extraction time: ", end - start)
     yield from repeat(palette_rgb)
