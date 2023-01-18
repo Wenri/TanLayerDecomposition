@@ -88,7 +88,9 @@ class RecolorTan:
             self.palette_rgb = self.palette_prior
         return self
 
-    def gen_edit_desc(self, split='render_path', pattern='rgb_*.png', expand_edit=True):
+    def gen_edit_desc(self, split='render_path', pattern='rgb_*.png', expand_edit=None):
+        if expand_edit is None:
+            expand_edit = self.palette_rgb is not None
         for filepath in glob.iglob(os.path.join(self.prefix, split, pattern)):
             if expand_edit:
                 for edit_name in self.edits:
@@ -189,9 +191,9 @@ def main(base_dir, parallel=True):
     Additive_mixing_layers_extraction.DEMO = True
     *filepaths, = chain.from_iterable(
         chain(
-            tan.gen_edit_desc('render_path', expand_edit=False),
-            tan.gen_edit_desc('render_test', expand_edit=False),
-            # tan.gen_edit_desc('render_author', pattern='*.png'),
+            # tan.gen_edit_desc('render_path'),
+            # tan.gen_edit_desc('render_test'),
+            tan.gen_edit_desc('render_author', pattern='*.png'),
         ) for path in os.scandir(base_dir) if path.is_dir() and path.name.startswith('_') and (
             tan := RecolorTan(path).build_palette(use_prior=False)
         )
@@ -208,4 +210,4 @@ def main(base_dir, parallel=True):
 
 
 if __name__ == '__main__':
-    main('/media/wenri/writable/pc90084.cse.cuhk.edu.hk:8000/data2/palette-tensorf/logs')
+    main('/media/wenri/writable/pc90084.cse.cuhk.edu.hk:8000/data_Author2/palette-tensorf/logs')
