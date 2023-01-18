@@ -80,6 +80,7 @@ class RecolorTan:
             self.summary = json.load(f)
         print(self.summary)
         self.edits = {edit_desc['name']: np.asarray(edit_desc['palette']) for edit_desc in self.summary['edits']}
+        assert self.edits
         self.palette_prior = np.asarray(self.summary['palette_prior'])
         self.palette_rgb = None
 
@@ -192,14 +193,21 @@ class UnpackDesc:
 def main(base_dir, parallel=True):
     import Additive_mixing_layers_extraction
     Additive_mixing_layers_extraction.DEMO = True
+    edit_subset = ('_lego_plt_ab_learnpltinitr_plt11_gl0_gsps',
+                   '_lifestyle_plt_ab_learnpltinitr',
+                   '_peppers_plt_ab_learnpltinitr_gtv',
+                   '_robot_plt_ab_learnpltinitr_gsps_gl0_plt2',
+                   '_stove_plt_ab_learnpltinitr_gl0_gtv')
     *filepaths, = chain.from_iterable(
         chain(
-            # tan.gen_edit_desc('render_path'),
-            # tan.gen_edit_desc('render_test'),
+            tan.gen_edit_desc('render_path'),
+            tan.gen_edit_desc('render_test'),
             tan.gen_edit_desc('render_author', pattern='*.png'),
         ) for path in os.scandir(base_dir) if path.is_dir() and path.name.startswith('_') and (
+                not edit_subset or any(path.name.endswith(a) for a in edit_subset)
+        ) and (
             tan := RecolorTan(path).build_palette(use_prior=False)
-        )  # and path.name.endswith('_ship_plt_ab_learnpltinitr')
+        )
     )
     # filterset = {'102'}
     # filepaths = [a for a in filepaths if PurePath(a[1]).stem in filterset]
@@ -213,4 +221,4 @@ def main(base_dir, parallel=True):
 
 
 if __name__ == '__main__':
-    main('/media/wenri/writable/pc90084.cse.cuhk.edu.hk:8000/data_Author2/palette-tensorf/logs')
+    main('/media/wenri/writable/pc90084.cse.cuhk.edu.hk:8000/data/palette-tensorf/logs')
