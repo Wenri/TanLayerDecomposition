@@ -197,7 +197,10 @@ def main(base_dir, parallel=True):
                    '_lifestyle_plt_ab_learnpltinitr',
                    '_peppers_plt_ab_learnpltinitr_gtv',
                    '_robot_plt_ab_learnpltinitr_gsps_gl0_plt2',
-                   '_stove_plt_ab_learnpltinitr_gl0_gtv')
+                   '_stove_plt_ab_learnpltinitr_gl0_gtv',
+                   '_playground_plt_ab_learnpltinitr_gl0_gtv',
+                   '_truck_plt_ab_learnpltinitr_gl0',
+                   )
     *filepaths, = chain.from_iterable(
         chain(
             tan.gen_edit_desc('render_path'),
