@@ -2,6 +2,6 @@ numpy==1.22.0
 scipy==1.10.0
 Cython==0.29.7
 cvxopt==1.2.7
-Pillow==10.0.1
+Pillow==10.2.0
 pyopencl==2018.2.5
 websockets==9.1
